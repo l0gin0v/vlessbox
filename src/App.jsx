@@ -22,10 +22,15 @@ export default function App() {
     [raw],
   )
 
-  const config = useMemo(
-    () => (nodes.length ? buildConfig(nodes, options) : null),
-    [nodes, options],
-  )
+  const config = useMemo(() => {
+    if (!nodes.length) return null
+    try {
+      return buildConfig(nodes, options)
+    } catch {
+      return null
+    }
+  }, [nodes, options])
+
   const configText = useMemo(
     () => (config ? JSON.stringify(config, null, 2) : ''),
     [config],
@@ -54,7 +59,7 @@ export default function App() {
             VLESS&nbsp;→&nbsp;<span className="text-sky-400">sing-box</span>
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Конвертация vless:// ссылок в готовый конфиг sing-box (схема 1.11+).
+            Конвертация vless:// ссылок в готовый конфиг sing-box (схема 1.12+).
           </p>
         </header>
 
@@ -207,7 +212,7 @@ function OptionsPanel({ options, setOptions }) {
           />
         </label>
         <label className="flex flex-col gap-1">
-          <FieldLabel hint="DNS-сервер для доменов, которые резолвятся через прокси (detour: proxy). Защищает от утечки и подмены DNS на стороне провайдера. Напр. tls://1.1.1.1 или https://dns.google/dns-query.">
+          <FieldLabel hint="DNS-сервер для доменов через прокси (detour: proxy). Поддерживает IP (8.8.8.8) и URL (https://dns.google, tls://1.1.1.1) — автоматически конвертируется в объект формата sing-box 1.12+.">
             Remote DNS
           </FieldLabel>
           <input
@@ -218,7 +223,7 @@ function OptionsPanel({ options, setOptions }) {
           />
         </label>
         <label className="flex flex-col gap-1">
-          <FieldLabel hint="DNS-сервер для прямых соединений в обход прокси (detour: direct) — например для локальных и национальных доменов. Обычно быстрый ближайший резолвер.">
+          <FieldLabel hint="DNS-сервер для прямых соединений (без detour, по умолчанию идёт напрямую) и для резолва домена Remote DNS. Можно указать IP (напр. 77.88.8.8) или local.">
             Local DNS
           </FieldLabel>
           <input

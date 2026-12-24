@@ -1,4 +1,4 @@
-// Сборка конфига sing-box (схема 1.11+) из распарсенных VLESS-узлов.
+// Сборка конфига sing-box (схема 1.12–1.15+) из распарсенных VLESS-узлов.
 
 /** Транспорт sing-box из нормализованного узла. tcp -> undefined (без секции transport). */
 function buildTransport(node) {
@@ -88,17 +88,85 @@ export function buildOutbound(node) {
   return out
 }
 
+/** Проверяет, является ли строка IPv4 или IPv6 адресом. */
+function isIpAddress(host) {
+  return /^(\d{1,3}\.){3}\d{1,3}$/.test(host) || host.includes(':')
+}
+
+/**
+ * Преобразует строку DNS-сервера (legacy URL или IP) в объект нового формата sing-box 1.12+.
+ * Примеры: "https://dns.google", "tls://1.1.1.1", "77.88.8.8", "local"
+ */
+function parseDnsServer(tag, input, detour, fallbackResolverTag) {
+  const raw = String(input || '').trim()
+
+  if (!raw || raw === 'local') {
+    const srv = { tag, type: 'local' }
+    if (detour && detour !== 'direct') srv.detour = detour
+    return srv
+  }
+
+  // Голый IP или домен без схемы -> udp
+  if (!raw.includes('://')) {
+    const [host, portStr] = raw.startsWith('[')
+      ? [raw.slice(1, raw.indexOf(']')), raw.slice(raw.indexOf(']') + 2)]
+      : raw.split(':')
+
+    const srv = { tag, type: 'udp', server: host }
+    if (portStr) srv.server_port = Number(portStr)
+    if (detour && detour !== 'direct') srv.detour = detour
+    if (!isIpAddress(host) && fallbackResolverTag && fallbackResolverTag !== tag) {
+      srv.domain_resolver = fallbackResolverTag
+    }
+    return srv
+  }
+
+  const url = new URL(raw)
+  const scheme = url.protocol.replace(':', '').toLowerCase()
+  const typeMap = {
+    udp: 'udp',
+    tcp: 'tcp',
+    tls: 'tls',
+    https: 'https',
+    h3: 'h3',
+    quic: 'quic',
+  }
+  const type = typeMap[scheme] || 'udp'
+  const server = url.hostname.replace(/^\[|\]$/g, '')
+
+  const srv = { tag, type, server }
+  if (url.port) srv.server_port = Number(url.port)
+
+  // Добавляем path только если он нестандартный (не пустой, не "/" и не "/dns-query")
+  if (
+    (type === 'https' || type === 'h3') &&
+    url.pathname &&
+    url.pathname !== '/' &&
+    url.pathname !== '/dns-query'
+  ) {
+    srv.path = url.pathname
+  }
+
+  if (detour && detour !== 'direct') srv.detour = detour
+
+  if (!isIpAddress(server) && fallbackResolverTag && fallbackResolverTag !== tag) {
+    srv.domain_resolver = fallbackResolverTag
+  }
+
+  return srv
+}
+
 const DEFAULTS = {
   mixedPort: 2080,
   listenAddress: '127.0.0.1',
   enableTun: true,
-  remoteDns: 'tls://1.1.1.1',
-  localDns: 'h3://223.5.5.5/dns-query',
-  testUrl: 'https://www.gstatic.com/generate_204',
+  remoteDns: 'https://dns.google',
+  localDns: '77.88.8.8',
+  testUrl: 'https://gstatic.com',
 }
 
 /**
- * Полный конфиг sing-box.
+ * Полный конфиг sing-box (1.12–1.15+).
  * nodes — массив нормализованных узлов, options — переопределения DEFAULTS.
  */
 export function buildConfig(nodes, options = {}) {
@@ -111,10 +179,9 @@ export function buildConfig(nodes, options = {}) {
     inbounds.push({
       type: 'tun',
       tag: 'tun-in',
-      address: ['172.18.0.1/30', 'fdfe:dcba:9876::1/126'],
+      address: ['172.18.0.1/30'],
       auto_route: true,
       strict_route: true,
-      stack: 'mixed',
     })
   }
   inbounds.push({
@@ -130,12 +197,12 @@ export function buildConfig(nodes, options = {}) {
     log: { level: 'info', timestamp: true },
     dns: {
       servers: [
-        { tag: 'remote', address: opt.remoteDns, detour: 'proxy' },
-        { tag: 'local', address: opt.localDns, detour: 'direct' },
+        parseDnsServer('remote', opt.remoteDns, 'proxy', 'local'),
+        parseDnsServer('local', opt.localDns, 'direct', null),
       ],
       rules: [],
       final: 'remote',
-      strategy: 'prefer_ipv4',
+      strategy: 'ipv4_only',
     },
     inbounds,
     outbounds: [
@@ -155,10 +222,12 @@ export function buildConfig(nodes, options = {}) {
       rules: [
         { action: 'sniff' },
         { protocol: 'dns', action: 'hijack-dns' },
+        { ip_version: 6, action: 'reject' },
         { ip_is_private: true, outbound: 'direct' },
       ],
       final: 'proxy',
       auto_detect_interface: true,
+      default_domain_resolver: 'local',
     },
   }
 }
